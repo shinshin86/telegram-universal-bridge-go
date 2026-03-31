@@ -167,6 +167,8 @@ func Run(args []string) error {
 		return setConfig(key, value)
 	case "init":
 		return initState()
+	case "profile":
+		return handleProfile(subcommand, argAt(args, 2))
 	default:
 		return fmt.Errorf("unknown command: %s", command)
 	}
@@ -187,14 +189,23 @@ Commands:
   group add <groupId> [--no-mention] [--allow id1,id2]
   group rm <groupId>
   set <ackReaction|replyToMode|textChunkLimit|chunkMode|mentionPatterns> <value>
+  profile list
+  profile create <name>
+
+Global flags:
+  --profile <name>    Use a named profile instead of the default
 
 Examples:
   telegram-bridge status
+  telegram-bridge --profile work status
+  telegram-bridge --profile work init
   telegram-bridge pair a4f91c
   telegram-bridge allow 412587349
   telegram-bridge policy allowlist
   telegram-bridge group add -1001654782309 --allow 412587349,628194073
-  telegram-bridge set mentionPatterns '["^hey bridge\\b"]'`)
+  telegram-bridge set mentionPatterns '["^hey bridge\\b"]'
+  telegram-bridge profile list
+  telegram-bridge profile create work`)
 }
 
 func loadAccess() (types.AccessState, bool, core.BridgePaths, error) {
@@ -353,6 +364,81 @@ func initState() error {
 	}
 
 	_, err := fmt.Fprintf(os.Stdout, "initialized %s\n", paths.AccessFile)
+	return err
+}
+
+func handleProfile(subcommand, profileName string) error {
+	switch subcommand {
+	case "list":
+		return listProfiles()
+	case "create":
+		if profileName == "" {
+			return fmt.Errorf("missing argument: profile name\nUsage: telegram-bridge profile create <name>")
+		}
+		return createProfile(profileName)
+	case "":
+		return fmt.Errorf("missing profile subcommand\nUsage: telegram-bridge profile <list|create>")
+	default:
+		return fmt.Errorf("unknown profile subcommand: %s", subcommand)
+	}
+}
+
+func listProfiles() error {
+	profiles, err := core.ListProfiles()
+	if err != nil {
+		return err
+	}
+
+	type profileInfo struct {
+		Name   string `json:"name"`
+		Active bool   `json:"active"`
+	}
+	output := make([]profileInfo, 0, len(profiles)+1)
+
+	// Default profile is always present
+	output = append(output, profileInfo{
+		Name:   "(default)",
+		Active: core.ActiveProfile == "",
+	})
+	for _, name := range profiles {
+		output = append(output, profileInfo{
+			Name:   name,
+			Active: core.ActiveProfile == name,
+		})
+	}
+
+	return writeJSON(output)
+}
+
+func createProfile(name string) error {
+	sanitized := core.SanitizeUserControlledName(name)
+	if sanitized == "" {
+		return fmt.Errorf("invalid profile name: %s", name)
+	}
+
+	savedProfile := core.ActiveProfile
+	core.ActiveProfile = sanitized
+	defer func() { core.ActiveProfile = savedProfile }()
+
+	paths := core.ResolveBridgePaths()
+	for _, dir := range []string{
+		paths.ApprovedDir,
+		paths.DownloadsDir,
+		paths.PendingDir,
+		paths.ClaimedDir,
+		paths.DoneDir,
+		paths.LogsDir,
+	} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return err
+		}
+	}
+
+	if err := core.WriteAccessState(paths.AccessFile, core.DefaultAccessState()); err != nil {
+		return err
+	}
+
+	_, err := fmt.Fprintf(os.Stdout, "created profile %q at %s\n", name, paths.StateDir)
 	return err
 }
 

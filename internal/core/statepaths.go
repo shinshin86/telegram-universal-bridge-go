@@ -3,7 +3,12 @@ package core
 import (
 	"os"
 	"path/filepath"
+	"sort"
 )
+
+// ActiveProfile holds the current profile name.
+// Empty string means the default profile (backward compatible).
+var ActiveProfile string
 
 type BridgePaths struct {
 	StateDir      string
@@ -19,7 +24,7 @@ type BridgePaths struct {
 	BridgeLogFile string
 }
 
-func ResolveStateDir() string {
+func resolveBaseDir() string {
 	if stateDir := os.Getenv("TELEGRAM_BRIDGE_STATE_DIR"); stateDir != "" {
 		return stateDir
 	}
@@ -30,6 +35,14 @@ func ResolveStateDir() string {
 	}
 
 	return filepath.Join(homeDir, ".telegram-universal-bridge")
+}
+
+func ResolveStateDir() string {
+	baseDir := resolveBaseDir()
+	if ActiveProfile != "" {
+		return filepath.Join(baseDir, "profiles", ActiveProfile)
+	}
+	return baseDir
 }
 
 func ResolveBridgePaths() BridgePaths {
@@ -50,4 +63,27 @@ func ResolveBridgePaths() BridgePaths {
 		LogsDir:       logsDir,
 		BridgeLogFile: filepath.Join(logsDir, "bridge.jsonl"),
 	}
+}
+
+// ListProfiles returns sorted profile names found under <baseDir>/profiles/.
+func ListProfiles() ([]string, error) {
+	baseDir := resolveBaseDir()
+	profilesDir := filepath.Join(baseDir, "profiles")
+
+	entries, err := os.ReadDir(profilesDir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return []string{}, nil
+		}
+		return nil, err
+	}
+
+	var names []string
+	for _, entry := range entries {
+		if entry.IsDir() {
+			names = append(names, entry.Name())
+		}
+	}
+	sort.Strings(names)
+	return names, nil
 }

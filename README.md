@@ -131,6 +131,12 @@ telegram-bridge set replyToMode <off|first|all>
 telegram-bridge set textChunkLimit <1-4096>
 telegram-bridge set chunkMode <length|newline>
 telegram-bridge set mentionPatterns '["^hey bridge\\b"]'
+
+# Profiles
+telegram-bridge profile list                                 # list profiles
+telegram-bridge profile create <name>                        # create a new profile
+telegram-bridge --profile <name> status                      # use a named profile
+telegram-bridge --profile <name> init                        # initialize a named profile
 ```
 
 ## MCP tools
@@ -151,6 +157,31 @@ Seven MCP tools exposed to host agents:
 # Print tool definitions as JSON
 ./bin/telegram-bridge schemas
 ```
+
+## Profiles
+
+Manage multiple bots by using named profiles. Each profile has its own bot token, access control, and state directory.
+
+```sh
+# Create a profile
+telegram-bridge profile create work
+
+# Initialize it
+telegram-bridge --profile work init
+
+# Configure the bot token
+echo "TELEGRAM_BOT_TOKEN=<your-token>" > ~/.telegram-universal-bridge/profiles/work/.env
+chmod 600 ~/.telegram-universal-bridge/profiles/work/.env
+
+# Use any command with the profile
+telegram-bridge --profile work status
+telegram-bridge --profile work pair a4f91c
+
+# List all profiles
+telegram-bridge profile list
+```
+
+Without `--profile`, the default state directory (`~/.telegram-universal-bridge/`) is used as before.
 
 ## Access control model
 

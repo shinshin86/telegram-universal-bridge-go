@@ -19,9 +19,15 @@ func main() {
 }
 
 func run(args []string) error {
+	// Extract --profile flag before command dispatch
+	remaining, err := extractProfileFlag(args)
+	if err != nil {
+		return err
+	}
+
 	command := "summary"
-	if len(args) > 0 {
-		command = args[0]
+	if len(remaining) > 0 {
+		command = remaining[0]
 	}
 
 	switch command {
@@ -32,8 +38,29 @@ func run(args []string) error {
 	case "check":
 		return runCheck()
 	default:
-		return admin.Run(args)
+		return admin.Run(remaining)
 	}
+}
+
+// extractProfileFlag removes --profile <name> from args and sets ActiveProfile.
+func extractProfileFlag(args []string) ([]string, error) {
+	var remaining []string
+	for i := 0; i < len(args); i++ {
+		if args[i] == "--profile" {
+			if i+1 >= len(args) {
+				return nil, fmt.Errorf("--profile requires a value")
+			}
+			name := args[i+1]
+			if name == "" {
+				return nil, fmt.Errorf("profile name cannot be empty")
+			}
+			core.ActiveProfile = core.SanitizeUserControlledName(name)
+			i++ // skip the value
+		} else {
+			remaining = append(remaining, args[i])
+		}
+	}
+	return remaining, nil
 }
 
 func printSummary() error {
@@ -126,10 +153,13 @@ func runCheck() error {
 	}
 
 	previousStateDir, hadStateDir := os.LookupEnv("TELEGRAM_BRIDGE_STATE_DIR")
+	savedProfile := core.ActiveProfile
+	core.ActiveProfile = ""
 	if err := os.Setenv("TELEGRAM_BRIDGE_STATE_DIR", "/tmp/bridge"); err != nil {
 		return err
 	}
 	paths := core.ResolveBridgePaths()
+	core.ActiveProfile = savedProfile
 	if hadStateDir {
 		if err := os.Setenv("TELEGRAM_BRIDGE_STATE_DIR", previousStateDir); err != nil {
 			return err

@@ -131,6 +131,12 @@ telegram-bridge set replyToMode <off|first|all>
 telegram-bridge set textChunkLimit <1-4096>
 telegram-bridge set chunkMode <length|newline>
 telegram-bridge set mentionPatterns '["^hey bridge\\b"]'
+
+# プロファイル
+telegram-bridge profile list                                 # プロファイル一覧
+telegram-bridge profile create <name>                        # 新規プロファイル作成
+telegram-bridge --profile <name> status                      # プロファイルを指定して実行
+telegram-bridge --profile <name> init                        # プロファイルを初期化
 ```
 
 ## MCP ツール
@@ -151,6 +157,31 @@ telegram-bridge set mentionPatterns '["^hey bridge\\b"]'
 # ツール定義の JSON を表示
 ./bin/telegram-bridge schemas
 ```
+
+## プロファイル
+
+名前付きプロファイルで複数のボットを管理できます。各プロファイルは独立した Bot トークン、アクセス制御、状態ディレクトリを持ちます。
+
+```sh
+# プロファイルを作成
+telegram-bridge profile create work
+
+# 初期化
+telegram-bridge --profile work init
+
+# Bot token を設定
+echo "TELEGRAM_BOT_TOKEN=<your-token>" > ~/.telegram-universal-bridge/profiles/work/.env
+chmod 600 ~/.telegram-universal-bridge/profiles/work/.env
+
+# プロファイルを指定してコマンド実行
+telegram-bridge --profile work status
+telegram-bridge --profile work pair a4f91c
+
+# プロファイル一覧
+telegram-bridge profile list
+```
+
+`--profile` を省略すると、従来通りデフォルトの状態ディレクトリ (`~/.telegram-universal-bridge/`) が使用されます。
 
 ## アクセス制御モデル
 
