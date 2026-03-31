@@ -1,0 +1,234 @@
+# Telegram Universal Bridge (Go Edition)
+
+[English version](README.md)
+
+MCP 対応ターミナルエージェント（Claude Code, Codex, GitHub Copilot CLI）向けの、ホスト非依存 Telegram ブリッジ。外部依存ゼロのシングルバイナリで動作します。
+
+## 特徴
+
+- **シングルバイナリ** — `go build` 一発で完結。ランタイム不要
+- **クロスコンパイル対応** — Linux ARM64 (Raspberry Pi), Linux AMD64 (VPS/コンテナ), macOS
+- **外部依存ゼロ** — Go 標準ライブラリのみ
+
+
+## Prerequisites
+
+- [Go](https://go.dev/) 1.24 以上
+- Telegram bot token（[@BotFather](https://t.me/BotFather) から取得）
+
+## ビルド
+
+```sh
+# ネイティブビルド
+make build
+# → bin/telegram-bridge
+
+# 全テスト実行
+make test
+
+# クロスコンパイル（4プラットフォーム）
+make cross
+# → bin/telegram-bridge-linux-amd64
+# → bin/telegram-bridge-linux-arm64
+# → bin/telegram-bridge-darwin-amd64
+# → bin/telegram-bridge-darwin-arm64
+```
+
+バイナリサイズは約 3.5 MB です。
+
+## Quick start
+
+### 1. バリデーション
+
+```sh
+./bin/telegram-bridge check
+# → check: ok
+```
+
+### 2. ブリッジの初期化
+
+```sh
+./bin/telegram-bridge init
+```
+
+`~/.telegram-universal-bridge/` に以下のディレクトリとファイルが作成されます:
+
+```
+~/.telegram-universal-bridge/
+├── .env                    # Bot token（mode 0600）
+├── access.json             # アクセスポリシー（mode 0600）
+├── approved/               # ペアリング承認マーカー
+├── downloads/              # 添付ファイル
+├── inbox/
+│   ├── pending/            # 未処理メッセージ
+│   ├── claimed/            # 処理中メッセージ
+│   └── done/               # 完了メッセージ
+└── logs/
+    └── bridge.jsonl        # 構造化ログ
+```
+
+### 3. Bot token の設定
+
+`.env` ファイルに直接記載するか、環境変数で渡します:
+
+```sh
+# .env ファイルに書き込む場合
+echo "TELEGRAM_BOT_TOKEN=<your-token>" > ~/.telegram-universal-bridge/.env
+chmod 600 ~/.telegram-universal-bridge/.env
+
+# または環境変数で渡す場合
+export TELEGRAM_BOT_TOKEN=<your-token>
+```
+
+### 4. 設定の確認
+
+```sh
+./bin/telegram-bridge status
+```
+
+### 5. Telegram ユーザーのペアリング
+
+1. ユーザーが Bot に DM を送ると、6 文字のペアリングコードが返されます
+2. オペレーターが CLI で承認:
+
+```sh
+./bin/telegram-bridge status         # pending コードを確認
+./bin/telegram-bridge pair <code>    # 承認
+```
+
+### 6. メッセージのやりとり
+
+ホストエージェントに以下のように依頼します:
+
+> "Check for new Telegram messages using poll_inbox, then reply."
+
+エージェントが `poll_inbox` → メッセージ読み取り → `reply` で返信します。
+
+## Admin CLI コマンド一覧
+
+```sh
+telegram-bridge help                                          # ヘルプ表示
+telegram-bridge status                                        # 設定・pending一覧
+telegram-bridge paths                                         # パス情報
+telegram-bridge init                                          # 初期化
+
+# ペアリング
+telegram-bridge pair <code>                                   # 承認
+telegram-bridge deny <code>                                   # 拒否
+
+# アクセス制御
+telegram-bridge allow <senderId>                              # 直接許可
+telegram-bridge remove <senderId>                             # 許可取消
+telegram-bridge policy <pairing|allowlist|disabled>           # DM ポリシー変更
+
+# グループ
+telegram-bridge group add <groupId> [--no-mention] [--allow id1,id2]
+telegram-bridge group rm <groupId>
+
+# 設定
+telegram-bridge set ackReaction <emoji>
+telegram-bridge set replyToMode <off|first|all>
+telegram-bridge set textChunkLimit <1-4096>
+telegram-bridge set chunkMode <length|newline>
+telegram-bridge set mentionPatterns '["^hey bridge\\b"]'
+```
+
+## MCP ツール
+
+ホストエージェントに公開される 7 つの MCP ツール:
+
+| ツール | 説明 |
+|---|---|
+| `poll_inbox` | 未処理の Telegram メッセージを取得（オプションでリース取得） |
+| `mark_processed` | メッセージを処理済みに移動 |
+| `reply` | 許可済みチャットに返信 |
+| `edit_message` | 送信済みメッセージを編集 |
+| `react` | メッセージに絵文字リアクション |
+| `download_attachment` | 添付ファイルをダウンロード |
+| `get_bridge_status` | ブリッジの状態サマリー |
+
+```sh
+# ツール定義の JSON を表示
+./bin/telegram-bridge schemas
+```
+
+## アクセス制御モデル
+
+### DM ポリシー
+
+| モード | 動作 |
+|---|---|
+| `pairing`（デフォルト） | 未知の送信者にペアリングコードを返し、オペレーターが承認 |
+| `allowlist` | 許可リストに載っていない送信者は無視 |
+| `disabled` | 全 DM を無視 |
+
+### グループ
+
+- グループごとに有効/無効を設定
+- `requireMention`（デフォルト: true）: Bot へのメンション時のみ反応
+- `allowFrom`: 特定ユーザーのみ許可（空の場合は全員許可）
+
+### ペアリングフロー
+
+```
+未知のユーザー → Bot に DM
+        ↓
+Bot がペアリングコード返信（6文字、有効期限1時間）
+        ↓
+オペレーターが CLI で承認: telegram-bridge pair <code>
+        ↓
+ユーザーが allowlist に追加、以降のメッセージはエージェントに配信
+```
+
+## セキュリティ
+
+- Bot token は `.env` に平文保存（ファイルパーミッション 0600 で保護）
+- ファイル名サニタイズ: パス走査文字・null バイト・連続ドットを除去
+- 送信可能パスガード: `.env` や `access.json` の外部送信を拒否
+- アトミック書き込み: tmp ファイル + rename で部分書き込み防止
+- ペアリングコード: 最大3件まで同時保留、1コードにつき返信2回まで
+
+## 環境変数
+
+| 変数 | 説明 | デフォルト |
+|---|---|---|
+| `TELEGRAM_BOT_TOKEN` | Telegram Bot API トークン | `.env` から読み込み |
+| `TELEGRAM_BRIDGE_STATE_DIR` | 状態ディレクトリのパス | `~/.telegram-universal-bridge` |
+| `TELEGRAM_ACCESS_MODE` | `dynamic`（ライブペアリング）/ `static`（起動時スナップショット） | `dynamic` |
+
+## プロジェクト構成
+
+```
+├── main.go                        # エントリポイント
+├── go.mod
+├── Makefile
+├── internal/
+│   ├── types/types.go             # 全型定義
+│   ├── core/
+│   │   ├── access.go              # ゲーティング・ペアリング
+│   │   ├── accessstore.go         # access.json 永続化
+│   │   ├── chunk.go               # テキスト分割
+│   │   ├── attachmentpolicy.go    # ファイル名サニタイズ・パスガード
+│   │   ├── envfile.go             # .env 読み書き
+│   │   ├── inboxqueue.go          # レシート生成・リース
+│   │   ├── statepaths.go          # パス解決
+│   │   └── *_test.go              # 各モジュールのテスト
+│   ├── admin/cli.go               # Admin CLI 全コマンド
+│   └── schemas/tools.go           # MCP ツール定義
+└── Makefile                       # build / test / cross-compile
+```
+
+## 現在の実装状況
+
+- [x] 型定義・コントラクト
+- [x] コアロジック（アクセス制御、チャンキング、パス安全性）
+- [x] Admin CLI（全コマンド）
+- [x] 状態永続化（access.json, .env, キューディレクトリ）
+- [x] バリデーションスイート（`telegram-bridge check`）
+- [ ] Telegram Bot API アダプタ（long-polling）
+- [ ] MCP stdio サーバー
+- [ ] ホスト統合テスト
+
+## ライセンス
+
+MIT

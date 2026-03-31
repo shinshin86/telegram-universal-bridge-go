@@ -1,0 +1,10 @@
+# Compiled binaries
+bin/
+
+# Claude Code local settings
+.claude/
+
+# Internal design/migration docs
+DESIGN.md
+IMPLEMENTATION_PLAN.md
+MIGRATION.md

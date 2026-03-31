@@ -1,0 +1,234 @@
+# Telegram Universal Bridge (Go Edition)
+
+[日本語版はこちら](README_ja.md)
+
+A host-agnostic Telegram bridge for MCP-capable terminal agents (Claude Code, Codex, GitHub Copilot CLI). Ships as a single binary with zero external dependencies.
+
+## Features
+
+- **Single binary** — one `go build` and you're done. No runtime required
+- **Cross-compilation** — Linux ARM64 (Raspberry Pi), Linux AMD64 (VPS/containers), macOS
+- **Zero dependencies** — Go standard library only
+
+
+## Prerequisites
+
+- [Go](https://go.dev/) 1.24+
+- A Telegram bot token from [@BotFather](https://t.me/BotFather)
+
+## Build
+
+```sh
+# Native build
+make build
+# -> bin/telegram-bridge
+
+# Run all tests
+make test
+
+# Cross-compile (4 platforms)
+make cross
+# -> bin/telegram-bridge-linux-amd64
+# -> bin/telegram-bridge-linux-arm64
+# -> bin/telegram-bridge-darwin-amd64
+# -> bin/telegram-bridge-darwin-arm64
+```
+
+Binary size is approximately 3.5 MB.
+
+## Quick start
+
+### 1. Validate
+
+```sh
+./bin/telegram-bridge check
+# -> check: ok
+```
+
+### 2. Initialize bridge state
+
+```sh
+./bin/telegram-bridge init
+```
+
+This creates the following structure under `~/.telegram-universal-bridge/`:
+
+```
+~/.telegram-universal-bridge/
+├── .env                    # Bot token (mode 0600)
+├── access.json             # Access policy (mode 0600)
+├── approved/               # Pairing approval markers
+├── downloads/              # Attachments
+├── inbox/
+│   ├── pending/            # Unprocessed messages
+│   ├── claimed/            # In-progress messages
+│   └── done/               # Completed messages
+└── logs/
+    └── bridge.jsonl        # Structured event log
+```
+
+### 3. Configure the bot token
+
+Write it directly to the `.env` file or pass it as an environment variable:
+
+```sh
+# Write to .env file
+echo "TELEGRAM_BOT_TOKEN=<your-token>" > ~/.telegram-universal-bridge/.env
+chmod 600 ~/.telegram-universal-bridge/.env
+
+# Or pass as environment variable
+export TELEGRAM_BOT_TOKEN=<your-token>
+```
+
+### 4. Verify setup
+
+```sh
+./bin/telegram-bridge status
+```
+
+### 5. Pair a Telegram user
+
+1. A user sends a DM to your bot. The bot replies with a 6-character pairing code.
+2. Approve from the admin CLI:
+
+```sh
+./bin/telegram-bridge status         # view pending codes
+./bin/telegram-bridge pair <code>    # approve
+```
+
+### 6. Exchange messages
+
+Ask the host agent:
+
+> "Check for new Telegram messages using poll_inbox, then reply."
+
+The agent calls `poll_inbox` -> reads the message -> calls `reply` to respond.
+
+## Admin CLI reference
+
+```sh
+telegram-bridge help                                          # show help
+telegram-bridge status                                        # config & pending list
+telegram-bridge paths                                         # path info
+telegram-bridge init                                          # initialize
+
+# Pairing
+telegram-bridge pair <code>                                   # approve
+telegram-bridge deny <code>                                   # reject
+
+# Access control
+telegram-bridge allow <senderId>                              # add to allowlist
+telegram-bridge remove <senderId>                             # remove from allowlist
+telegram-bridge policy <pairing|allowlist|disabled>           # set DM policy
+
+# Groups
+telegram-bridge group add <groupId> [--no-mention] [--allow id1,id2]
+telegram-bridge group rm <groupId>
+
+# Configuration
+telegram-bridge set ackReaction <emoji>
+telegram-bridge set replyToMode <off|first|all>
+telegram-bridge set textChunkLimit <1-4096>
+telegram-bridge set chunkMode <length|newline>
+telegram-bridge set mentionPatterns '["^hey bridge\\b"]'
+```
+
+## MCP tools
+
+Seven MCP tools exposed to host agents:
+
+| Tool | Description |
+|---|---|
+| `poll_inbox` | Fetch pending Telegram messages (optionally claim with lease) |
+| `mark_processed` | Move a message to done state |
+| `reply` | Reply to an approved chat |
+| `edit_message` | Edit a previously sent message |
+| `react` | Add an emoji reaction to a message |
+| `download_attachment` | Download an attachment by file ID |
+| `get_bridge_status` | Read-only diagnostic summary |
+
+```sh
+# Print tool definitions as JSON
+./bin/telegram-bridge schemas
+```
+
+## Access control model
+
+### DM policy
+
+| Mode | Behavior |
+|---|---|
+| `pairing` (default) | Unknown senders receive a pairing code; operator approves via CLI |
+| `allowlist` | Messages from non-allowlisted senders are silently dropped |
+| `disabled` | All DMs are ignored |
+
+### Groups
+
+- Enable/disable per group
+- `requireMention` (default: true) — only respond when the bot is mentioned
+- `allowFrom` — restrict to specific users (empty means allow all)
+
+### Pairing flow
+
+```
+Unknown user -> sends DM to bot
+        |
+Bot replies with 6-char pairing code (expires in 1 hour)
+        |
+Operator approves: telegram-bridge pair <code>
+        |
+User added to allowlist; subsequent messages are delivered to the agent
+```
+
+## Security
+
+- Bot token stored in plaintext in `.env` (protected by file permission 0600)
+- Filename sanitization: path traversal characters, null bytes, and consecutive dots are removed
+- Sendable-path guard: prevents sending `.env` or `access.json` to external parties
+- Atomic writes: temp file + rename to prevent partial writes
+- Pairing codes: max 3 pending at once, max 2 replies per code
+
+## Environment variables
+
+| Variable | Description | Default |
+|---|---|---|
+| `TELEGRAM_BOT_TOKEN` | Telegram Bot API token | Read from `.env` |
+| `TELEGRAM_BRIDGE_STATE_DIR` | State directory path | `~/.telegram-universal-bridge` |
+| `TELEGRAM_ACCESS_MODE` | `dynamic` (live pairing) / `static` (snapshot at boot) | `dynamic` |
+
+## Project structure
+
+```
+├── main.go                        # Entrypoint
+├── go.mod
+├── Makefile
+├── internal/
+│   ├── types/types.go             # All type definitions
+│   ├── core/
+│   │   ├── access.go              # Access gating & pairing
+│   │   ├── accessstore.go         # access.json persistence
+│   │   ├── chunk.go               # Text chunking
+│   │   ├── attachmentpolicy.go    # Filename sanitization & path guard
+│   │   ├── envfile.go             # .env read/write
+│   │   ├── inboxqueue.go          # Receipt builder & lease
+│   │   ├── statepaths.go          # Path resolution
+│   │   └── *_test.go              # Tests for each module
+│   ├── admin/cli.go               # Admin CLI commands
+│   └── schemas/tools.go           # MCP tool definitions
+└── Makefile                       # Build / test / cross-compile
+```
+
+## Implementation status
+
+- [x] Type definitions and contracts
+- [x] Core logic (access control, chunking, path safety)
+- [x] Admin CLI (all commands)
+- [x] State persistence (access.json, .env, queue directories)
+- [x] Validation suite (`telegram-bridge check`)
+- [ ] Telegram Bot API adapter (long-polling)
+- [ ] MCP stdio server
+- [ ] Host integration tests
+
+## License
+
+MIT
