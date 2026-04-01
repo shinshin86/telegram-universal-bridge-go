@@ -1,13 +1,21 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"flag"
 	"fmt"
+	"log"
 	"os"
+	"os/signal"
+	"syscall"
 
 	admin "github.com/shinshin86/telegram-universal-bridge-go/internal/admin"
+	bridge "github.com/shinshin86/telegram-universal-bridge-go/internal/bridge"
 	core "github.com/shinshin86/telegram-universal-bridge-go/internal/core"
+	mcp "github.com/shinshin86/telegram-universal-bridge-go/internal/mcp"
 	schemas "github.com/shinshin86/telegram-universal-bridge-go/internal/schemas"
+	telegram "github.com/shinshin86/telegram-universal-bridge-go/internal/telegram"
 	types "github.com/shinshin86/telegram-universal-bridge-go/internal/types"
 )
 
@@ -37,9 +45,116 @@ func run(args []string) error {
 		return printSchemas()
 	case "check":
 		return runCheck()
+	case "serve":
+		if err := runServe(remaining); err != nil {
+			fmt.Fprintf(os.Stderr, "%v\n", err)
+			os.Exit(1)
+		}
+		return nil
 	default:
 		return admin.Run(remaining)
 	}
+}
+
+func runServe(args []string) error {
+	if len(args) > 0 && args[0] == "serve" {
+		args = args[1:]
+	}
+
+	flags := flag.NewFlagSet("serve", flag.ContinueOnError)
+	flags.SetOutput(os.Stderr)
+
+	var pollMode bool
+	var mcpMode bool
+	flags.BoolVar(&pollMode, "poll", false, "enable Telegram polling")
+	flags.BoolVar(&mcpMode, "mcp", false, "enable MCP stdio server")
+
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if flags.NArg() > 0 {
+		return fmt.Errorf("serve does not accept positional arguments: %v", flags.Args())
+	}
+	if !pollMode && !mcpMode {
+		pollMode = true
+		mcpMode = true
+	}
+
+	paths := core.ResolveBridgePaths()
+	token := os.Getenv("TELEGRAM_BOT_TOKEN")
+	if token == "" {
+		envValues, err := core.ReadSimpleEnvFile(paths.EnvFile)
+		if err != nil {
+			return err
+		}
+		token = envValues["TELEGRAM_BOT_TOKEN"]
+	}
+	if token == "" {
+		return fmt.Errorf("TELEGRAM_BOT_TOKEN is not configured")
+	}
+
+	if mcpMode {
+		log.SetOutput(os.Stderr)
+	}
+
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+
+	client := telegram.NewClient(token)
+	bot, err := client.GetMe(ctx)
+	if err != nil {
+		return fmt.Errorf("telegram bot token validation failed: %w", err)
+	}
+	log.Printf("telegram bot ready: id=%d username=%q first_name=%q", bot.ID, bot.Username, bot.FirstName)
+
+	var poller *bridge.Poller
+	pollErrCh := make(chan error, 1)
+	if pollMode {
+		poller = bridge.NewPoller(client, paths)
+		go func() {
+			<-ctx.Done()
+			poller.Stop()
+		}()
+	}
+
+	if pollMode && mcpMode {
+		go func() {
+			pollErrCh <- poller.Start(ctx)
+		}()
+
+		go func() {
+			<-ctx.Done()
+			_ = os.Stdin.Close()
+		}()
+
+		serveErr := mcp.NewServer(client, paths, os.Stdin, os.Stdout).Serve(ctx)
+		serveCanceled := ctx.Err() != nil
+		cancel()
+		poller.Stop()
+
+		if pollErr := <-pollErrCh; pollErr != nil {
+			return pollErr
+		}
+		if serveCanceled {
+			return nil
+		}
+		return serveErr
+	}
+
+	if pollMode {
+		return poller.Start(ctx)
+	}
+
+	go func() {
+		<-ctx.Done()
+		_ = os.Stdin.Close()
+	}()
+
+	serveErr := mcp.NewServer(client, paths, os.Stdin, os.Stdout).Serve(ctx)
+	if ctx.Err() != nil {
+		return nil
+	}
+	return serveErr
 }
 
 // extractProfileFlag removes --profile <name> from args and sets ActiveProfile.
