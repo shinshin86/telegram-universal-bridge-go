@@ -96,13 +96,126 @@ export TELEGRAM_BOT_TOKEN=<your-token>
 ./bin/telegram-bridge pair <code>    # 承認
 ```
 
-### 6. メッセージのやりとり
+### 6. ブリッジの起動
+
+```sh
+./bin/telegram-bridge serve          # ポーリング + MCP stdio（デフォルト）
+./bin/telegram-bridge serve --poll   # ポーリングのみ（デバッグ用）
+./bin/telegram-bridge serve --mcp    # MCP stdio のみ（デバッグ用）
+```
+
+### 7. ホストエージェントへの接続
+
+**Claude Code**（プロジェクトルートの `.mcp.json` または `~/.claude.json`）:
+
+```json
+{
+  "mcpServers": {
+    "telegram-bridge": {
+      "command": "/path/to/telegram-bridge",
+      "args": ["serve"],
+      "env": {
+        "TELEGRAM_BOT_TOKEN": "<your-token>"
+      }
+    }
+  }
+}
+```
+
+CLI からの追加:
+
+```sh
+claude mcp add --transport stdio telegram-bridge -- /path/to/telegram-bridge serve
+```
+
+**OpenAI Codex CLI**（`~/.codex/config.toml` または `.codex/config.toml`）:
+
+```toml
+[mcp-servers.telegram-bridge]
+type = "stdio"
+command = "/path/to/telegram-bridge"
+args = ["serve"]
+```
+
+**GitHub Copilot CLI**（`~/.copilot/mcp-config.json` または `/mcp add`）:
+
+```json
+{
+  "mcpServers": {
+    "telegram-bridge": {
+      "command": "/path/to/telegram-bridge",
+      "args": ["serve"]
+    }
+  }
+}
+```
+
+### 8. メッセージのやりとり
 
 ホストエージェントに以下のように依頼します:
 
-> "Check for new Telegram messages using poll_inbox, then reply."
+> "poll_inbox で Telegram のメッセージを確認して、返信して"
 
 エージェントが `poll_inbox` → メッセージ読み取り → `reply` で返信します。
+
+## ユースケース
+
+### スマホからの遠隔操作
+
+外出先から Telegram で開発マシンに指示を送れます。エージェントがメッセージを読み取り、タスクを実行し、結果を Telegram に返信します。
+
+```
+あなた（Telegram） : 「テスト実行して結果教えて」
+エージェント        : go test ./... を実行 → 全パス
+エージェント（Telegram） : 「全42テスト、3.2秒で合格しました」
+```
+
+### 定期的なタスク監視
+
+Claude Code の `/loop` コマンドや cron で定期的に Telegram メッセージをチェック:
+
+```
+/loop 10m "poll_inbox で Telegram メッセージを確認。指示があれば実行して reply で結果を返して"
+```
+
+例:
+- 「最新の PR をレビューして」→ エージェントがコードレビュー → サマリーを Telegram に送信
+- 「デプロイの状況は？」→ CI/CD を確認 → 結果を報告
+- 「このバグを直して: ...」→ コード修正・テスト実行 → diff を返信
+
+### グループチャットでのチーム利用
+
+Bot を Telegram グループに追加してグループアクセスを有効化:
+
+```sh
+telegram-bridge group add <groupId> --no-mention --allow id1,id2
+```
+
+複数のチームメンバーがグループチャットからエージェントに指示を出せます。
+
+### 長時間タスクの完了通知
+
+エージェントに完了時の通知を依頼:
+
+> 「統合テストを全部実行して。終わったら結果を Telegram で教えて」
+
+エージェントがテストを実行し、完了後に `reply` で結果をスマホに送信します。
+
+### メッセージフロー
+
+```
+あなた（Telegram） → メッセージ送信
+    ↓
+[ポーラー] getUpdates で受信 → アクセス制御 → inbox/pending/ に保存
+    ↓
+[エージェント] poll_inbox を呼び出し → メッセージ取得 → タスク実行
+    ↓
+[エージェント] reply を呼び出し → sendMessage → あなた（Telegram）に返信到着
+```
+
+その他のツール:
+- **`edit_message`** -- 送信済みメッセージの編集（進捗更新など）
+- **`react`** -- 絵文字リアクションで素早く応答
 
 ## Admin CLI コマンド一覧
 
@@ -230,7 +343,7 @@ Bot がペアリングコード返信（6文字、有効期限1時間）
 ## プロジェクト構成
 
 ```
-├── main.go                        # エントリポイント
+├── main.go                        # エントリポイント（serve, admin, check）
 ├── go.mod
 ├── Makefile
 ├── internal/
@@ -244,6 +357,11 @@ Bot がペアリングコード返信（6文字、有効期限1時間）
 │   │   ├── inboxqueue.go          # レシート生成・リース
 │   │   ├── statepaths.go          # パス解決
 │   │   └── *_test.go              # 各モジュールのテスト
+│   ├── telegram/client.go         # Telegram Bot API クライアント
+│   ├── bridge/poller.go           # ポーリングループ（Telegram → inbox）
+│   ├── mcp/
+│   │   ├── server.go              # MCP stdio サーバー（JSON-RPC 2.0）
+│   │   └── handlers.go            # ツールハンドラ（7ツール）
 │   ├── admin/cli.go               # Admin CLI 全コマンド
 │   └── schemas/tools.go           # MCP ツール定義
 └── Makefile                       # build / test / cross-compile
@@ -256,9 +374,10 @@ Bot がペアリングコード返信（6文字、有効期限1時間）
 - [x] Admin CLI（全コマンド）
 - [x] 状態永続化（access.json, .env, キューディレクトリ）
 - [x] バリデーションスイート（`telegram-bridge check`）
-- [ ] Telegram Bot API アダプタ（long-polling）
-- [ ] MCP stdio サーバー
-- [ ] ホスト統合テスト
+- [x] Telegram Bot API クライアント（long-polling、レートリミットリトライ）
+- [x] ポーリングループ（Telegram → inbox、アクセス制御付き）
+- [x] MCP stdio サーバー（JSON-RPC 2.0、7ツールハンドラ）
+- [x] `serve` サブコマンド（グレースフルシャットダウン対応）
 
 ## ライセンス
 

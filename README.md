@@ -96,13 +96,126 @@ export TELEGRAM_BOT_TOKEN=<your-token>
 ./bin/telegram-bridge pair <code>    # approve
 ```
 
-### 6. Exchange messages
+### 6. Start the bridge
+
+```sh
+./bin/telegram-bridge serve          # polling + MCP stdio (default)
+./bin/telegram-bridge serve --poll   # polling only (debug)
+./bin/telegram-bridge serve --mcp    # MCP stdio only (debug)
+```
+
+### 7. Connect to a host agent
+
+**Claude Code** (`.mcp.json` in your project root or `~/.claude.json`):
+
+```json
+{
+  "mcpServers": {
+    "telegram-bridge": {
+      "command": "/path/to/telegram-bridge",
+      "args": ["serve"],
+      "env": {
+        "TELEGRAM_BOT_TOKEN": "<your-token>"
+      }
+    }
+  }
+}
+```
+
+Or via CLI:
+
+```sh
+claude mcp add --transport stdio telegram-bridge -- /path/to/telegram-bridge serve
+```
+
+**OpenAI Codex CLI** (`~/.codex/config.toml` or `.codex/config.toml`):
+
+```toml
+[mcp-servers.telegram-bridge]
+type = "stdio"
+command = "/path/to/telegram-bridge"
+args = ["serve"]
+```
+
+**GitHub Copilot CLI** (`~/.copilot/mcp-config.json` or via `/mcp add`):
+
+```json
+{
+  "mcpServers": {
+    "telegram-bridge": {
+      "command": "/path/to/telegram-bridge",
+      "args": ["serve"]
+    }
+  }
+}
+```
+
+### 8. Exchange messages
 
 Ask the host agent:
 
 > "Check for new Telegram messages using poll_inbox, then reply."
 
 The agent calls `poll_inbox` -> reads the message -> calls `reply` to respond.
+
+## Use cases
+
+### Remote control from your phone
+
+Send instructions to your development machine from anywhere via Telegram. The agent reads the message, executes the task, and replies with the result.
+
+```
+You (Telegram)  : "Run the tests and tell me the result"
+Agent            : go test ./... -> all pass
+Agent (Telegram) : "All 42 tests passed in 3.2s"
+```
+
+### Periodic task monitoring
+
+Use Claude Code's `/loop` command or a cron job to periodically check for Telegram messages:
+
+```
+/loop 10m "Check poll_inbox for new Telegram messages. If there are any, follow the instructions and reply with the result."
+```
+
+Examples:
+- "Review the latest PR" -> agent runs code review -> sends summary to Telegram
+- "What's the deploy status?" -> agent checks CI/CD -> reports back
+- "Fix this bug: ..." -> agent modifies code, runs tests -> replies with the diff
+
+### Team collaboration via group chat
+
+Add the bot to a Telegram group and enable group access:
+
+```sh
+telegram-bridge group add <groupId> --no-mention --allow id1,id2
+```
+
+Multiple team members can send instructions to the agent from a shared group.
+
+### Long-running task notifications
+
+Ask the agent to notify you when something completes:
+
+> "Run the full integration test suite. When it's done, send me the results on Telegram."
+
+The agent runs the tests, then calls `reply` to push the results to your phone.
+
+### Message flow
+
+```
+You (Telegram) -> send message
+    |
+[Poller] receives via getUpdates -> access check -> inbox/pending/
+    |
+[Agent] calls poll_inbox -> gets message -> executes task
+    |
+[Agent] calls reply -> sendMessage -> You (Telegram) receive the response
+```
+
+The agent can also:
+- **`edit_message`** -- update a previously sent message (e.g., progress updates)
+- **`react`** -- add an emoji reaction as a quick acknowledgement
 
 ## Admin CLI reference
 
@@ -230,7 +343,7 @@ User added to allowlist; subsequent messages are delivered to the agent
 ## Project structure
 
 ```
-├── main.go                        # Entrypoint
+├── main.go                        # Entrypoint (serve, admin, check)
 ├── go.mod
 ├── Makefile
 ├── internal/
@@ -244,6 +357,11 @@ User added to allowlist; subsequent messages are delivered to the agent
 │   │   ├── inboxqueue.go          # Receipt builder & lease
 │   │   ├── statepaths.go          # Path resolution
 │   │   └── *_test.go              # Tests for each module
+│   ├── telegram/client.go         # Telegram Bot API client
+│   ├── bridge/poller.go           # Polling loop (Telegram -> inbox)
+│   ├── mcp/
+│   │   ├── server.go              # MCP stdio server (JSON-RPC 2.0)
+│   │   └── handlers.go            # Tool handlers (7 tools)
 │   ├── admin/cli.go               # Admin CLI commands
 │   └── schemas/tools.go           # MCP tool definitions
 └── Makefile                       # Build / test / cross-compile
@@ -256,9 +374,10 @@ User added to allowlist; subsequent messages are delivered to the agent
 - [x] Admin CLI (all commands)
 - [x] State persistence (access.json, .env, queue directories)
 - [x] Validation suite (`telegram-bridge check`)
-- [ ] Telegram Bot API adapter (long-polling)
-- [ ] MCP stdio server
-- [ ] Host integration tests
+- [x] Telegram Bot API client (long-polling, rate-limit retry)
+- [x] Polling loop (Telegram -> inbox with access control)
+- [x] MCP stdio server (JSON-RPC 2.0, 7 tool handlers)
+- [x] `serve` subcommand with graceful shutdown
 
 ## License
 
