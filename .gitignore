@@ -4,6 +4,11 @@ bin/
 # Claude Code local settings
 .claude/
 
+# Local scratch files
+.tmp/
+plan.md
+.env
+
 # Internal design/migration docs
 DESIGN.md
 IMPLEMENTATION_PLAN.md
