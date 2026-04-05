@@ -4,6 +4,10 @@ bin/
 # Claude Code local settings
 .claude/
 
+# Local agent settings
+.codex/
+.copilot/
+
 # Local scratch files
 .tmp/
 plan.md
