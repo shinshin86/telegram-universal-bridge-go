@@ -296,6 +296,50 @@ telegram-bridge profile list
 
 Without `--profile`, the default state directory (`~/.telegram-universal-bridge/`) is used as before.
 
+### Renaming a profile
+
+There is currently no dedicated `rename` command for profiles. A profile name maps directly to its state directory, so renaming a profile means migrating its state files to a new profile.
+
+- Default profile: `~/.telegram-universal-bridge/`
+- Named profile: `~/.telegram-universal-bridge/profiles/<name>/`
+
+Before migrating, stop any running `serve` or poller process.
+
+#### Example: migrate the default profile to `work`
+
+```sh
+# Create the new profile
+telegram-bridge profile create work
+
+# Copy the required state
+cp ~/.telegram-universal-bridge/.env ~/.telegram-universal-bridge/profiles/work/.env
+cp ~/.telegram-universal-bridge/access.json ~/.telegram-universal-bridge/profiles/work/access.json
+cp -R ~/.telegram-universal-bridge/approved ~/.telegram-universal-bridge/profiles/work/
+
+# Optionally carry over queue / logs
+cp -R ~/.telegram-universal-bridge/inbox ~/.telegram-universal-bridge/profiles/work/
+cp -R ~/.telegram-universal-bridge/logs ~/.telegram-universal-bridge/profiles/work/
+
+# Verify with the new profile
+telegram-bridge --profile work status
+```
+
+#### Example: migrate one named profile to another
+
+```sh
+# Example: work -> ops
+telegram-bridge profile create ops
+cp ~/.telegram-universal-bridge/profiles/work/.env ~/.telegram-universal-bridge/profiles/ops/.env
+cp ~/.telegram-universal-bridge/profiles/work/access.json ~/.telegram-universal-bridge/profiles/ops/access.json
+cp -R ~/.telegram-universal-bridge/profiles/work/approved ~/.telegram-universal-bridge/profiles/ops/
+cp -R ~/.telegram-universal-bridge/profiles/work/inbox ~/.telegram-universal-bridge/profiles/ops/
+cp -R ~/.telegram-universal-bridge/profiles/work/logs ~/.telegram-universal-bridge/profiles/ops/
+
+telegram-bridge --profile ops status
+```
+
+After verifying the new profile works, delete the old profile directory if you no longer need it. For safety, prefer `copy` over `move` on the first migration.
+
 ## Access control model
 
 ### DM policy

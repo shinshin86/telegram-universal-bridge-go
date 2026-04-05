@@ -296,6 +296,50 @@ telegram-bridge profile list
 
 `--profile` を省略すると、従来通りデフォルトの状態ディレクトリ (`~/.telegram-universal-bridge/`) が使用されます。
 
+### プロファイル名を変更したい場合
+
+現在、プロファイルを rename する専用コマンドはありません。プロファイル名は状態ディレクトリのパスに対応しているため、実際には状態ファイルを新しいプロファイルへ移行します。
+
+- デフォルトプロファイル: `~/.telegram-universal-bridge/`
+- 名前付きプロファイル: `~/.telegram-universal-bridge/profiles/<name>/`
+
+移行前に、実行中の `serve` や poller を停止してください。
+
+#### デフォルトプロファイルを `work` に移行する例
+
+```sh
+# 新しいプロファイルを作成
+telegram-bridge profile create work
+
+# 必要な状態をコピー
+cp ~/.telegram-universal-bridge/.env ~/.telegram-universal-bridge/profiles/work/.env
+cp ~/.telegram-universal-bridge/access.json ~/.telegram-universal-bridge/profiles/work/access.json
+cp -R ~/.telegram-universal-bridge/approved ~/.telegram-universal-bridge/profiles/work/
+
+# 必要なら queue / logs も引き継ぐ
+cp -R ~/.telegram-universal-bridge/inbox ~/.telegram-universal-bridge/profiles/work/
+cp -R ~/.telegram-universal-bridge/logs ~/.telegram-universal-bridge/profiles/work/
+
+# 新しいプロファイルで確認
+telegram-bridge --profile work status
+```
+
+#### 既存の名前付きプロファイルを別名へ移行する例
+
+```sh
+# 例: work -> ops
+telegram-bridge profile create ops
+cp ~/.telegram-universal-bridge/profiles/work/.env ~/.telegram-universal-bridge/profiles/ops/.env
+cp ~/.telegram-universal-bridge/profiles/work/access.json ~/.telegram-universal-bridge/profiles/ops/access.json
+cp -R ~/.telegram-universal-bridge/profiles/work/approved ~/.telegram-universal-bridge/profiles/ops/
+cp -R ~/.telegram-universal-bridge/profiles/work/inbox ~/.telegram-universal-bridge/profiles/ops/
+cp -R ~/.telegram-universal-bridge/profiles/work/logs ~/.telegram-universal-bridge/profiles/ops/
+
+telegram-bridge --profile ops status
+```
+
+移行後に正常動作を確認してから、古いプロファイルのディレクトリを削除してください。安全のため、最初は `move` ではなく `copy` を推奨します。
+
 ## アクセス制御モデル
 
 ### DM ポリシー
