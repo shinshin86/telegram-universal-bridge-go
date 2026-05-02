@@ -1,5 +1,7 @@
 # Telegram Universal Bridge (Go Edition)
 
+![Telegram Universal Bridge (Go Edition) - Logo](./images/logo.png)
+
 [English version](README.md)
 
 MCP 対応ターミナルエージェント（Claude Code, Codex, GitHub Copilot CLI）向けの、ホスト非依存 Telegram ブリッジ。外部依存ゼロのシングルバイナリで動作します。

@@ -1,5 +1,7 @@
 # Telegram Universal Bridge (Go Edition)
 
+![Telegram Universal Bridge (Go Edition) - Logo](./images/logo.png)
+
 [日本語版はこちら](README_ja.md)
 
 A host-agnostic Telegram bridge for MCP-capable terminal agents (Claude Code, Codex, GitHub Copilot CLI). Ships as a single binary with zero external dependencies.
